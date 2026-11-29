@@ -105,6 +105,7 @@ const view = $('view');
 const LABEL = {goal:'But', sub:'Remplacement', yellow:'Carton jaune', white:'Carton blanc', red:'Carton rouge'};
 const HALF = 45; // durée d'une mi-temps par défaut (equipes.mi_temps : 40 pour le foot à 8 des Senior F), non modifiable pendant un match
 
+const VND = ['V', 'N', 'D'];
 function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 const lsGet = (k, d) => { try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } };
 setEquipes(lsGet('asm-equipes', null));
@@ -133,6 +134,17 @@ function openSheet(html, mode){ $('shBody').innerHTML = html; document.body.clas
 function closeSheet(){ document.body.classList.remove('open', 'tall'); }
 $('scrim').onclick = closeSheet;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+// Mot de passe provisoire créé par un admin (audit du 29/11) : affiché une seule fois, à transmettre à la personne
+function mdpProvisoire(qui, mdp){
+  // ancienne version de la base (avant securite-2911.sql) : le mot de passe était l'adresse e-mail
+  if (mdp === true){ toast('Mot de passe réinitialisé : c’est maintenant son adresse e-mail'); return; }
+  if (!mdp || typeof mdp !== 'string'){ toast('Mot de passe réinitialisé'); return; }
+  openSheet(`<h3 id="shTitle">Mot de passe provisoire</h3><p>Transmets-le à ${esc(qui)}. À sa prochaine connexion, l’appli lui demandera d’en choisir un nouveau.</p>
+    <p style="font:700 1.4rem/1.3 ui-monospace,Consolas,monospace;letter-spacing:.04em;text-align:center;margin:14px 0;user-select:all">${esc(mdp)}</p>
+    <div class="foot" style="margin-top:14px"><button class="fbtn primary" id="mpCopier">Copier</button><button class="fbtn" id="mpOk">OK</button></div>`);
+  $('mpCopier').onclick = async () => { try{ await navigator.clipboard.writeText(mdp); toast('Mot de passe copié'); }catch(e){ toast('Sélectionne le mot de passe pour le copier'); } };
+  $('mpOk').onclick = closeSheet;
+}
 function askConfirm(title, text, okLabel, cb){
   openSheet(`<h3 id="shTitle">${esc(title)}</h3><p>${esc(text)}</p>
     <div class="foot" style="margin-top:14px"><button class="fbtn primary" id="cfOk">${esc(okLabel)}</button><button class="fbtn" id="cfNo">Annuler</button></div>`);
@@ -1152,7 +1164,7 @@ function terrainMonter(m, evs, box, save){
       </div>
       ${banc.length ? `<div class="terbanc">${banc.map(p => { const b = evAvant.filter(e => e.k === 'goal' && String(e.n) === String(p.n)).length;
         return `<span><b>${esc(p.n)}</b> ${esc(court(p.n))}${b ? `<i class="tbb">⚽${b > 1 ? b : ''}</i>` : ''}<small>${rouges[p.n] ? 'exclu ' + esc(rouges[p.n]) : sortis[p.n] ? 'sorti ' + esc(sortis[p.n]) : p.sub ? 'banc' : ''}</small></span>`; }).join('')}</div>` : ''}
-      ${gere && cfg.p.length ? `<details class="terlog"><summary>${cfg.p.length} changement${cfg.p.length > 1 ? 's' : ''} de poste</summary>${cfg.p.slice().sort((a, b) => a.s - b.s).map((x, k) => `<div><span>${esc(fmt(x.s))} · ${esc(court(x.a))} ↔ ${esc(court(x.b))}</span><button type="button" class="link" data-terdel="${x.s}">Retirer</button></div>`).join('')}</details>` : ''}
+      ${gere && cfg.p.length ? `<details class="terlog"><summary>${cfg.p.length} changement${cfg.p.length > 1 ? 's' : ''} de poste</summary>${cfg.p.slice().sort((a, b) => a.s - b.s).map((x, k) => `<div><span>${esc(fmt(x.s))} · ${esc(court(x.a))} ↔ ${esc(court(x.b))}</span><button type="button" class="link" data-terdel="${esc(x.s)}">Retirer</button></div>`).join('')}</details>` : ''}
     </div>`;
     box.querySelectorAll('[data-tm]').forEach(b => b.onclick = () => {
       const ms = tous.moments, cur = T === Infinity ? maxi + 1 : T;
@@ -1328,7 +1340,7 @@ const numEquipe = s => (String(s || '').trim().match(/\s(\d+)$/) || [])[1] || nu
 const advLogo = id => id ? (location.hostname === 'localhost' ? 'https://asm-live.vercel.app' : '') + '/api/logo?id=' + id : '';
 const advRes = (p, c) => p > c ? 'V' : p < c ? 'D' : 'N';
 function coupeAdvHTML(m){
-  const a = m.adv_infos, advNom = teamName(m, oppSide(m)), rg = n => n + (n === 1 ? 'er' : 'e');
+  const a = m.adv_infos, advNom = teamName(m, oppSide(m)), rg = n => esc(n) + (+n === 1 ? 'er' : 'e');
   const jour = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Paris' });
   const heure = d => new Date(d).toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit', timeZone: 'Europe/Paris' }).replace(':00', ' h').replace(':', ' h ');
   const coupe = c => /coupe|challenge|troph/i.test(c);
@@ -1343,15 +1355,15 @@ function coupeAdvHTML(m){
   const nos = (home.matches || []).filter(x => x.equipe === m.equipe && x.status === 'termine' && !/amica/i.test(x.competition || '') && seasonOf(x.kickoff) === seasonOf(m.kickoff))
     .sort((x, y) => String(y.kickoff).localeCompare(String(x.kickoff))).slice(0, 5)
     .map(x => { const g = buts.filter(b => b.match_id === x.id), cs = clubSide(x); return advRes(g.filter(b => b.t === cs).length, g.filter(b => b.t !== cs).length); });
-  const pastilles = f => `<b class="formeb">${f.map(v => `<i class="hres ${v}">${v}</i>`).join('')}</b>`;
+  const pastilles = f => `<b class="formeb">${f.map(v => VND.includes(v) ? `<i class="hres ${v}">${v}</i>` : '').join('')}</b>`;
   const c = a.cls;
   // score vu de l'adversaire (ses buts d'abord), comme sa pastille V / N / D
   const ligne = x => { const v = advRes(+x[5], +x[6]);
     return `<li><img src="${esc(advLogo(x[4]))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><div><b><span>${x[2] ? '🏠 contre' : '🚌 à'} ${esc(x[3])}</span>${x[7] ? `<em class="cniv" title="${esc(x[7])}">${esc(nivCourt(x[7]))}</em>` : ''}</b>
-      <small>${esc(jour(x[0]))} · ${coupe(x[1]) ? '🏆 ' : ''}${esc(court(x[1]))}</small></div><span class="cscore">${x[5]}–${x[6]}</span><i class="hres ${v}">${v}</i></li>`; };
+      <small>${esc(jour(x[0]))} · ${coupe(x[1]) ? '🏆 ' : ''}${esc(court(x[1]))}</small></div><span class="cscore">${esc(x[5])}–${esc(x[6])}</span><i class="hres ${v}">${v}</i></li>`; };
   const p = a.prochain && new Date(a.prochain[0]) > Date.now() && new Date(a.prochain[0]) < new Date(m.kickoff) ? a.prochain : null;
   return `<section class="advcard"><h3>L’adversaire · ${esc(advNom)}</h3><div class="pfacts">
-    ${c ? `<div><span>${esc(a.champ)}</span><b>${rg(c[0])}${c[8] ? ' sur ' + c[8] : ''} · ${c[1]} pt${c[1] > 1 ? 's' : ''} en ${c[2]} match${c[2] > 1 ? 's' : ''}</b></div>` : ''}
+    ${c ? `<div><span>${esc(a.champ)}</span><b>${rg(c[0])}${c[8] ? ' sur ' + esc(c[8]) : ''} · ${esc(c[1])} pt${c[1] > 1 ? 's' : ''} en ${esc(c[2])} match${c[2] > 1 ? 's' : ''}</b></div>` : ''}
     ${L.length ? `<div><span>Bilan officiel</span><b>${tot.V} V · ${tot.N} N · ${tot.D} D · ${tot.bp} buts pour, ${tot.bc} contre</b></div>` : ''}
     ${forme.length ? `<div><span>Leur forme</span>${pastilles(forme)}</div>` : ''}
     ${nos.length || (a.forme_nous || []).length ? `<div><span>Forme ${esc(teamLabel(m.equipe))}</span>${pastilles(nos.length ? nos : a.forme_nous)}</div>` : ''}</div>
@@ -1386,12 +1398,12 @@ async function adversaireRemplir(m, box){
     const nb = g.filter(x => x.t === cs).length, ab = g.filter(x => x.t !== cs).length;
     allerTxt = `<div><span>Match aller</span><b>${nb > ab ? 'Victoire' : nb < ab ? 'Défaite' : 'Nul'} ${nb}–${ab}</b></div>`;
   }
-  const rg = n => n + (n === 1 ? 'er' : 'e');
+  const rg = n => esc(n) + (+n === 1 ? 'er' : 'e');
   box.innerHTML = `<section class="advcard"><h3>L’adversaire · ${esc(advNom)}</h3><div class="pfacts">
-    <div><span>Classement</span><b>${rg(l[0])} · ${l[2]} pt${l[2] > 1 ? 's' : ''} · ${l[3]} match${l[3] > 1 ? 's' : ''}</b></div>
-    <div><span>Bilan</span><b>${l[4]} V · ${l[5]} N · ${l[6]} D · ${l[9] > 0 ? '+' : ''}${l[9]}</b></div>
-    ${forme.length ? `<div><span>Forme</span><b class="formeb">${forme.map(x => `<i class="hres ${x}">${x}</i>`).join('')}</b></div>` : ''}
-    ${nous ? `<div><span>${esc(teamLabel(m.equipe))}</span><b>${rg(nous[0])} · ${nous[2]} pt${nous[2] > 1 ? 's' : ''}</b></div>` : ''}
+    <div><span>Classement</span><b>${rg(l[0])} · ${esc(l[2])} pt${l[2] > 1 ? 's' : ''} · ${esc(l[3])} match${l[3] > 1 ? 's' : ''}</b></div>
+    <div><span>Bilan</span><b>${esc(l[4])} V · ${esc(l[5])} N · ${esc(l[6])} D · ${l[9] > 0 ? '+' : ''}${esc(l[9])}</b></div>
+    ${forme.length ? `<div><span>Forme</span><b class="formeb">${forme.map(x => VND.includes(x) ? `<i class="hres ${x}">${x}</i>` : '').join('')}</b></div>` : ''}
+    ${nous ? `<div><span>${esc(teamLabel(m.equipe))}</span><b>${rg(nous[0])} · ${esc(nous[2])} pt${nous[2] > 1 ? 's' : ''}</b></div>` : ''}
     ${allerTxt}</div></section>`;
 }
 
@@ -3057,7 +3069,7 @@ async function classementsView(){
       ${hasRes ? '<p class="note">Touche une équipe pour voir ses résultats.</p>' : ''}
       ${r.provisoire ? `<p class="note provis">Provisoire : comprend ${r.provisoire.length > 1 ? 'nos matchs' : 'notre match'} du ${esc(r.provisoire.map(m => new Date(m.kickoff).toLocaleDateString('fr-FR', {weekday:'short', day:'numeric', month:'short'}) + ' (' + m.bH + '–' + m.bA + ')').join(', '))}, pas encore saisi${r.provisoire.length > 1 ? 's' : ''} sur le site de la FFF.</p>` : ''}
       ${saisonHTML(r)}
-      ${r.source === 'SportEasy' ? `<p class="note">Mis à jour le ${esc(d)}, d’après SportEasy (championnat loisirs).</p>` : `<p class="note">Mis à jour le ${esc(d)}, d’après le site de la FFF (classement sous réserve de procédures en cours). ${r.source ? `<a href="${esc(r.source)}" target="_blank" rel="noopener">Voir le classement officiel ↗</a>` : ''}</p>` + majHTML()}`;
+      ${r.source === 'SportEasy' ? `<p class="note">Mis à jour le ${esc(d)}, d’après SportEasy (championnat loisirs).</p>` : `<p class="note">Mis à jour le ${esc(d)}, d’après le site de la FFF (classement sous réserve de procédures en cours). ${r.source ? `<a href="${esc(String(r.source).startsWith('https://') ? r.source : '#')}" target="_blank" rel="noopener">Voir le classement officiel ↗</a>` : ''}</p>` + majHTML()}`;
     bind();
   };
   // Résultats d'une équipe de la poule : r.resultats = [[idFFF, 'AAAA-MM-JJTHH:MM', codeDom, nomDom, butsDom, butsExt, codeExt, nomExt], ...]
@@ -3995,7 +4007,7 @@ async function personneView(id){
       </section>
       <section class="card">
         <h2 class="fh">Mot de passe</h2>
-        <p class="note" style="margin:0 0 10px">S’il l’a oublié : son mot de passe devient son adresse e-mail, et l’appli lui demande d’en choisir un nouveau dès sa prochaine connexion.</p>
+        <p class="note" style="margin:0 0 10px">S’il l’a oublié : l’appli lui crée un mot de passe provisoire, que tu lui transmets ; elle lui demande d’en choisir un nouveau dès sa prochaine connexion.</p>
         <button type="button" class="fbtn" id="fiMdp" style="width:100%">Réinitialiser le mot de passe</button>
       </section>
       ${me ? '' : '<button class="link danger-link" id="fiDel" style="width:100%;margin-top:4px">Supprimer ce compte</button>'}
@@ -4005,11 +4017,11 @@ async function personneView(id){
     $('fiJoueur').oninput = e => { joueur = e.target.value; };
     $('fiSave').onclick = enregistrer;
     $('fiMdp').onclick = () => askConfirm('Réinitialiser le mot de passe ?',
-      `Le mot de passe de ${nameOf(F)} devient son adresse e-mail (${F.email || 'aucune'}), en minuscules. À sa prochaine connexion, l’appli lui demandera d’en choisir un nouveau. Pense à le prévenir.`,
+      `L’appli va créer un mot de passe provisoire pour ${nameOf(F)} (connexion avec ${F.email || 'aucune adresse'}). Tu devras le lui transmettre ; à sa prochaine connexion, l’appli lui demandera d’en choisir un nouveau.`,
       'Réinitialiser', async () => {
-        const { error } = await sb.rpc('admin_reset_mdp', { p_id: F.id });
+        const { data: provisoire, error } = await sb.rpc('admin_reset_mdp', { p_id: F.id });
         if (error){ toast(isNetErr(error) ? 'Pas de réseau' : /e-mail/.test(error.message) ? 'Ce compte n’a pas d’adresse e-mail' : 'Réinitialisation refusée'); return; }
-        F.mdp_a_changer = true; toast('Mot de passe réinitialisé : c’est maintenant son adresse e-mail'); draw();
+        F.mdp_a_changer = true; draw(); mdpProvisoire(nameOf(F), provisoire);
       });
     if ($('fiDel')) $('fiDel').onclick = () => askConfirm('Supprimer le compte de ' + nameOf(F) + ' ?',
       'Cette personne ne pourra plus se connecter. Les matchs et actions qu’elle a saisis restent dans l’historique, avec son nom. Cette suppression est définitive.',
@@ -4044,7 +4056,7 @@ async function personneView(id){
 function mdpView(){
   view.innerHTML = `<form class="card" id="mdpF">
     <h1>Choisis un nouveau mot de passe</h1>
-    <p class="sub">Un administrateur du club a réinitialisé ton mot de passe : c’était ton adresse e-mail. Choisis-en un nouveau pour continuer.</p>
+    <p class="sub">Un administrateur du club a réinitialisé ton mot de passe. Choisis-en un nouveau pour continuer.</p>
     <label class="field"><span>Nouveau mot de passe</span><input id="mdp1" type="password" required minlength="8" autocomplete="new-password"><small>8 caractères minimum, autre que ton adresse e-mail.</small></label>
     <label class="field"><span>Confirme-le</span><input id="mdp2" type="password" required minlength="8" autocomplete="new-password"></label>
     <div class="foot" style="margin-top:4px"><button class="fbtn primary" id="mdpGo">Enregistrer</button></div>

@@ -4,12 +4,28 @@ const VAPID_PUBLIC = 'BHA2nAZhD5cIT_AR11aLFpXaH9RZyg32nn5W088Es3meXzr0aBAfM6gCCW
 // Seuls les services de notification des navigateurs sont acceptés
 const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/;
 
+// Limite (audit du 29/11) : pas plus de 6 essais par téléphone en 10 min, ni 30 en tout par minute,
+// pour qu'on ne puisse pas bombarder un téléphone d'essais en boucle.
+const essais = new Map();
+let minute = 0, ceMinute = 0;
+function tropDEssais(endpoint){
+  const t = Date.now();
+  if (t - minute > 60000){ minute = t; ceMinute = 0; }
+  if (++ceMinute > 30) return true;
+  for (const [k, v] of essais) if (!v.some(x => t - x < 600000)) essais.delete(k);
+  const l = (essais.get(endpoint) || []).filter(x => t - x < 600000);
+  if (l.length >= 6) return true;
+  l.push(t); essais.set(endpoint, l);
+  return false;
+}
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST uniquement' });
   const sub = req.body && req.body.subscription;
   let host = '';
   try { host = new URL(sub.endpoint).hostname; } catch (e) {}
   if (!sub || !sub.keys || !sub.keys.p256dh || !sub.keys.auth || !PUSH_HOSTS.test(host)) return res.status(400).json({ error: 'abonnement invalide' });
+  if (tropDEssais(String(sub.endpoint))) return res.status(429).json({ error: 'trop d’essais, réessaie dans quelques minutes' });
   if (!process.env.VAPID_PRIVATE_KEY) return res.status(500).json({ error: 'clé VAPID manquante' });
   webpush.setVapidDetails('https://asm-live.vercel.app', VAPID_PUBLIC, process.env.VAPID_PRIVATE_KEY);
   try {

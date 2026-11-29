@@ -8,7 +8,9 @@ module.exports = async (req, res) => {
   if (!r.ok) return res.status(404).end();
   const buf = Buffer.from(await r.arrayBuffer());
   if (buf.length > 500000) return res.status(413).end();
-  res.setHeader('Content-Type', r.headers.get('content-type') || 'image/jpeg');
+  // toujours une image : jamais le type annoncé par le CDN (si on lui renvoyait du HTML, il serait servi depuis l'appli)
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'public, max-age=604800, s-maxage=2592000');
   res.setHeader('Access-Control-Allow-Origin', '*');   // logos publics, utilisables dans un canvas
   res.status(200).send(buf);

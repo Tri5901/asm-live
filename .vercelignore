@@ -1,0 +1,6 @@
+# Pas en ligne : scripts du PC, fichiers SQL de la base et données d'import (Tristan, audit sécurité du 29/11)
+scripts/
+supabase/
+data/
+README.md
+/_*

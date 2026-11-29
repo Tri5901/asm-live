@@ -126,6 +126,10 @@ module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST uniquement' });
   const k = req.body && req.body.cle;
   if (!k || typeof k !== 'string' || k.length > 200) return res.status(400).json({ error: 'requête invalide' });
+  // clé vérifiée avant tout (audit du 29/11) : sans elle, rien n'est lu (ni la base, ni les feuilles Google)
+  // convoc_targets avec une liste vide ne fait que contrôler la clé
+  const ctl = await fetch(SUPABASE_URL + '/rest/v1/rpc/convoc_targets', { method: 'POST', headers: H, body: JSON.stringify({ p_cle: k, p_matches: [] }) }).catch(() => null);
+  if (!ctl || !ctl.ok) return res.status(403).json({ error: 'refusé' });
   // le minuteur (en heure UTC) appelle aux deux heures possibles été/hiver : on ne garde que vendredi 22 h 45 (l'heure où elles
   // sortent souvent, Tristan 15/11) et 23 h, samedi 10 h et 18 h, à l'heure de Paris (sauf appel à la main avec force)
   if (!req.body.force){
