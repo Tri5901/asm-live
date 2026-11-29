@@ -2344,6 +2344,36 @@ async function consoleView(id, openCompo){
       toast(`${LABEL[e.k]} annulé${t !== undefined ? ' · aucune notification envoyée' : ''}`);
     };
   }
+  // Garde-fou (Tristan, 29/11) : deux personnes notent le même but (même joueur, même mi-temps, à une minute près).
+  // Le 2e doit confirmer, en voyant qui l’a déjà noté. On regarde la copie du téléphone et, si le réseau répond
+  // en moins de 1,5 s, la base (un but envoyé par un autre téléphone que la synchro n’a pas encore amené).
+  async function butDejaNote(e){
+    const base = Math.floor(sortFromLabel(e.min, e.sort)), p = S.period || 1, nn = String(e.n || '');
+    const proche = x => x.k === 'goal' && x.t === e.t && String(x.n || '') === nn && (+x.p || 1) === p
+      && Math.abs(Math.floor(+x.sort || sortFromLabel(x.min, 0)) - base) <= 1;
+    const supprimes = new Set(outbox.filter(o => o.match === id && o.kind === 'evdel').map(o => o.id));
+    const liste = S.events.filter(proche);
+    const vite = q => Promise.race([q, new Promise(ok => setTimeout(() => ok({ data: null }), 1500))]);
+    try{
+      const { data } = await vite(sb.from('events').select('id,t,k,n,min,sort,p,created_by,created_at').eq('match_id', id).eq('k', 'goal').eq('t', e.t));
+      (data || []).filter(proche).forEach(x => { if (!liste.some(y => y.id === x.id)) liste.push(x); });
+    }catch(err){}
+    const x = liste.find(y => !supprimes.has(y.id));
+    if (!x) return null;
+    let par = x.created_by && x.created_by === myId() ? 'toi' : '';
+    if (!par && people && x.created_by && people[x.created_by]) par = people[x.created_by];
+    if (!par){ try{ const { data } = await vite(sb.from('historique').select('par_nom').eq('match_id', id).eq('quoi', 'action_ajout').eq('apres->>id', x.id).limit(1));
+      par = data && data[0] && data[0].par_nom || ''; }catch(err){} }
+    return { ...x, par: par || 'une autre personne' };
+  }
+  function addBut(e){
+    butDejaNote(e).then(x => {
+      if (!x) return add(e);
+      const qui = e.n === 'CSC' ? 'contre son camp' : e.n === '?' ? 'sans buteur connu' : e.n ? 'de ' + (who(S, e.t, e.n, '') || 'n°' + e.n) : 'sans buteur noté';
+      askConfirm('But déjà noté ?', `Un but ${qui} (${teamName(S, e.t)}) à la ${x.min} a déjà été noté par ${x.par}${x.created_at ? ' à ' + hhmm(x.created_at) : ''}. C’est un 2e but ?`,
+        'Oui, ajouter un 2e but', () => add(e));
+    });
+  }
   function add(e){
     e.id = uuid(); e.p = S.period || 1; e.created_at = new Date().toISOString(); e.created_by = myId();
     e.sort = sortFromLabel(e.min, e.sort);
@@ -2373,7 +2403,7 @@ async function consoleView(id, openCompo){
     } else {
       const pitch = onPitch(t);
       const list = rosterSorted(S,t).map(p => pitch.has(p.n) ? p : {...p, bench:true});
-      askNumber(LABEL[k], tn, cm.label, (n, min) => add({t, k, n, min, sort:cm.sort}), t, k==='goal' ? list.filter(p=>!p.bench) : list, k==='goal');
+      askNumber(LABEL[k], tn, cm.label, (n, min) => (k === 'goal' ? addBut : add)({t, k, n, min, sort:cm.sort}), t, k==='goal' ? list.filter(p=>!p.bench) : list, k==='goal');
     }
   });
   function stepper(title, text, initial, fmt, okLabel, onOk){
