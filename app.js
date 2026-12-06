@@ -440,6 +440,8 @@ const delegueNom = id => !id ? null : id === myId() ? (profile && profile.nom) |
 const fmtNom = t => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase().replace(/(^|[^\p{L}])(\p{L})/gu, (x, a, b) => a + b.toUpperCase());
 const nomOk = n => fmtNom(n).split(' ').filter(w => w.length >= 2).length >= 2;
 const splitNom = n => { const w = fmtNom(n).split(' ').filter(Boolean); return [w[0] || '', w.slice(1).join(' ')]; };
+// nom de famille réduit à une ou deux lettres (« Josselin Br »), terminé par un point ou absent : sûrement abrégé à l'inscription
+const nomAbrege = n => { const w = fmtNom(n).split(' ').filter(Boolean); return w.length < 2 || String(n || '').trim().endsWith('.') || w.slice(1).join('').replace(/[^\p{L}]/gu, '').length <= 2; };
 async function loadProfile(){
   if (!sb) return;
   const { data } = await sb.auth.getSession();
@@ -3732,7 +3734,7 @@ async function adminView(){
       data-confirm="${p.a_confirmer ? 1 : 0}" data-q="${esc([nameOf(p), p.email, p.joueur].filter(Boolean).join(' '))}" role="link" tabindex="0">
       <span class="pav">${initial(p)}</span>
       <div class="who"><b>${esc(nameOf(p))}${p.id === session.user.id ? ' <small>(toi)</small>' : ''}</b>
-        ${p.a_confirmer ? `<small>${esc(p.email || '')}${p.created_at ? ' · inscrit le ' + esc(new Date(p.created_at).toLocaleDateString('fr-FR')) : ''}</small>` : ''}
+        ${p.a_confirmer ? `<small>${esc(p.email || '')}${p.created_at ? ' · inscrit le ' + esc(new Date(p.created_at).toLocaleDateString('fr-FR')) : ''}${nomAbrege(p.nom) ? ' · <b class="nabr">nom incomplet ?</b>' : ''}</small>` : ''}
         <span class="rbadges">${rolesBadges(p)}</span>
         <span class="ameta">${p.joueur ? `<span class="ajoueur" data-joueur="${esc(p.joueur)}">⚽${p.joueur !== nameOf(p) ? ' ' + esc(p.joueur) : ''}</span>` : ''}<span class="anotif"></span><span class="onstate"></span></span></div>
       ${p.a_confirmer ? `<button type="button" class="amod ok" data-edit="${esc(p.id)}">Valider</button>`
@@ -3780,25 +3782,33 @@ async function adminView(){
   const modifier = id => {
     const p = data.find(x => x.id === id); if (!p) return;
     const st = rolesEtat(p, p.id === myId());
+    let [pre, nm] = splitNom(p.nom);
     const dessine = () => {
-      openSheet(`<h3 id="shTitle">Rôles de ${esc(nameOf(p))}</h3>
+      openSheet(`<h3 id="shTitle">${p.a_confirmer ? 'Nouveau compte' : 'Modifier'} : ${esc(nameOf(p))}</h3>
+        <div class="frow2"><label class="field"><span>Prénom</span><input id="rqPre" value="${esc(pre)}" autocapitalize="words" autocomplete="off"></label><label class="field"><span>Nom</span><input id="rqNom" value="${esc(nm)}" autocapitalize="words" autocomplete="off"></label></div>
+        ${nomAbrege(p.nom) ? '<p class="note nabr" style="margin:0 0 10px">Nom incomplet ? Corrige-le ici avant de valider.</p>' : ''}
         <p class="note" style="margin:0 0 8px">Les rôles se cumulent : par exemple responsable et joueur, ou admin et responsable des U18 B.</p>
         ${rolesEditeurHTML(st)}
         <div class="foot" style="margin-top:12px"><button class="fbtn primary" id="rqSave">${p.a_confirmer ? 'Valider le compte' : 'Enregistrer'}</button><button class="fbtn" id="rqFiche">Voir la fiche</button></div>`);
       rolesEditeurBind($('shBody'), st, dessine);
+      $('rqPre').oninput = e => { pre = e.target.value; }; $('rqNom').oninput = e => { nm = e.target.value; };
       $('rqFiche').onclick = () => { closeSheet(); fiche(p.id); };
       $('rqSave').onclick = async () => {
+        if (!nomOk(pre + ' ' + nm) || fmtNom(pre).length < 2 || fmtNom(nm).length < 2){ toast('Prénom et nom obligatoires'); return; }
         if (!st.roles.size){ toast('Choisis au moins un rôle'); return; }
         $('rqSave').disabled = true;
-        if (p.a_confirmer){
-          const { data: upd, error } = await sb.from('profiles').update({ a_confirmer: false }).eq('id', p.id).select('id');
+        const nom = fmtNom(pre) + ' ' + fmtNom(nm);
+        let reconnu = false;
+        if (nom !== p.nom || p.a_confirmer){
+          const { data: upd, error } = await sb.from('profiles').update({ nom, a_confirmer: false }).eq('id', p.id).select('id,joueur');
           if (error || !upd || !upd.length){ $('rqSave').disabled = false; toast(isNetErr(error) ? 'Pas de réseau' : 'Modification refusée'); return; }
+          reconnu = joueurReconnu(p, upd[0], st);
         }
         const refus = await rolesEnregistrer(p.id, st);
         if (refus){ $('rqSave').disabled = false; toast(refus); return; }
         if (st.me) await loadProfile().catch(() => {});
         people = null; delegues = null; closeSheet();
-        toast(p.a_confirmer ? nameOf(p) + ' validé' : 'Rôles de ' + nameOf(p) + ' enregistrés');
+        toast((p.a_confirmer ? nom + ' validé' : nom !== p.nom ? nom + ' enregistré' : 'Rôles de ' + nom + ' enregistrés') + (reconnu ? ' · reconnu comme joueur' : ''));
         adminView();
       };
     };
@@ -3938,6 +3948,12 @@ function rolesEditeurBind(root, st, redraw){
   root.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { const c = b.dataset.cat; st.cats.has(c) ? st.cats.delete(c) : st.cats.add(c); equipesDeCat(c).forEach(e => st.eqs.delete(e.id)); redraw(); });
   root.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { const n = +b.dataset.e; st.eqs.has(n) ? st.eqs.delete(n) : st.eqs.add(n); redraw(); });
 }
+// renommé par un admin : la base vient peut-être de le reconnaître comme joueur de nos compos (profiles_joueur_reconnu,
+// supporter → joueur) ; on garde ce rôle au lieu de le retirer en enregistrant les rôles cochés juste après
+function joueurReconnu(avant, apres, st){
+  if (!apres || !apres.joueur || avant.joueur) return false;
+  st.roles.delete('supporter'); st.roles.add('joueur'); return true;
+}
 // enregistre les rôles ; renvoie le message à afficher en cas de refus, sinon null
 async function rolesEnregistrer(id, st){
   const resp = st.roles.has('admin') || st.roles.has('responsable');
@@ -3980,6 +3996,12 @@ async function personneView(id){
         </dl>
       </section>
       <section class="card">
+        <h2 class="fh">Identité</h2>
+        <div class="frow2"><label class="field"><span>Prénom</span><input id="fiPre" value="${esc(pre)}" autocapitalize="words"></label><label class="field"><span>Nom</span><input id="fiNom" value="${esc(nm)}" autocapitalize="words"></label></div>
+        <label class="field"><span>Joueur dans les compos</span><input id="fiJoueur" list="fiJoueurs" value="${esc(joueur)}" placeholder="Aucun (nom tel qu’écrit dans les compos)" autocomplete="off">
+          <datalist id="fiJoueurs">${tous.map(j => `<option value="${esc(j.name)}">`).join('')}</datalist><small>Pour « Mes stats » dans son compte et ses actions mises en avant.</small></label>
+      </section>
+      <section class="card">
         <h2 class="fh">Activité</h2>
         <dl class="fdl">
           ${ligne('Responsable score', F.rs_total ? `${plur(F.rs_total, 'match')}${F.rs_termines !== F.rs_total ? ` (${F.rs_termines} terminé${F.rs_termines > 1 ? 's' : ''})` : ''}` : 'aucun match')}
@@ -3991,12 +4013,6 @@ async function personneView(id){
           ${ligne('Notifications', N.appareils ? `${plur(N.appareils, 'téléphone')}${(N.equipes || []).length ? ' · ' + esc(teamsText(N.equipes)) : ''}` : 'pas abonné')}
         </dl>
         ${(F.rs_matchs || []).length ? `<details class="fmatchs"><summary>Ses matchs comme responsable score</summary>${F.rs_matchs.map(m => `<a href="#/match/${esc(m.id)}"><span>${esc(new Date(m.kickoff).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }))} · ${esc(teamLetter(m.equipe))}</span><b>${esc(m.home_name)} – ${esc(m.away_name)}</b><small>${esc(STATUT[m.status] || m.status)}</small></a>`).join('')}</details>` : ''}
-      </section>
-      <section class="card">
-        <h2 class="fh">Identité</h2>
-        <div class="frow2"><label class="field"><span>Prénom</span><input id="fiPre" value="${esc(pre)}" autocapitalize="words"></label><label class="field"><span>Nom</span><input id="fiNom" value="${esc(nm)}" autocapitalize="words"></label></div>
-        <label class="field"><span>Joueur dans les compos</span><input id="fiJoueur" list="fiJoueurs" value="${esc(joueur)}" placeholder="Aucun (nom tel qu’écrit dans les compos)" autocomplete="off">
-          <datalist id="fiJoueurs">${tous.map(j => `<option value="${esc(j.name)}">`).join('')}</datalist><small>Pour « Mes stats » dans son compte et ses actions mises en avant.</small></label>
       </section>
       <section class="card">
         <h2 class="fh">Rôles</h2>
@@ -4037,16 +4053,18 @@ async function personneView(id){
     if (!st.roles.size){ toast('Choisis au moins un rôle'); return; }
     $('fiSave').disabled = true;
     const nom = fmtNom(pre) + ' ' + fmtNom(nm);
+    let reconnu = false;
     if (nom !== F.nom || F.a_confirmer){
-      const { data: upd, error } = await sb.from('profiles').update({ nom, a_confirmer: false }).eq('id', F.id).select('id');
+      const { data: upd, error } = await sb.from('profiles').update({ nom, a_confirmer: false }).eq('id', F.id).select('id,joueur');
       if (error || !upd || !upd.length){ $('fiSave').disabled = false; toast(isNetErr(error) ? 'Pas de réseau' : 'Modification refusée'); return; }
+      reconnu = joueurReconnu(F, upd[0], st);
     }
     const refus = await rolesEnregistrer(F.id, st);
     if (refus){ $('fiSave').disabled = false; toast(refus); return; }
     if ((joueur || '').trim() !== (F.joueur || '')) await sb.rpc('lier_joueur', { p_user: F.id, p_nom: joueur.trim() || null });
     if (me) await loadProfile().catch(() => {});
     people = null; delegues = null;
-    toast(F.a_confirmer ? nameOf({ nom }) + ' validé' : 'Fiche de ' + nameOf({ nom }) + ' enregistrée');
+    toast((F.a_confirmer ? nameOf({ nom }) + ' validé' : 'Fiche de ' + nameOf({ nom }) + ' enregistrée') + (reconnu ? ' · reconnu comme joueur' : ''));
     personneView(F.id);
   }
   draw();
