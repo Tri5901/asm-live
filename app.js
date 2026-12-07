@@ -673,7 +673,7 @@ const PARTENAIRES = [
   ['Florian Grasland Agencement', 'florian-grasland-amenagement'], ['GC Élec Info · GC Son & Lumière', 'gc-elec-son-et-lumiere'], ['Groupama', 'groupama'],
   ['Groupe Landais', 'groupe-landais'], ['Imprimerie Planchenault', 'imprimerie-planchenault'], ['Intersport', 'intersport'],
   ['Jalaber Diffusion', 'jalaber-distribution'], ['L’Ange Vin', 'l-angevin'], ['Laurent Mercier Traiteur'], ['Le 7 de Table', 'le-7-de-table'],
-  ['Loire Carrelage', 'loire-carrelage'], ['Loire TP', 'loire-tp'], ['Mésang’Optic', 'mesang-optic'], ['Noovimo', 'noovimo'],
+  ['Loire Carrelage', 'loire-carrelage'], ['Loire TP', 'loire-tp'], ['LRPC', 'lrpc'], ['Mésang’Optic', 'mesang-optic'], ['Noovimo', 'noovimo'],
   ['ODC Plomberie', 'odc-plomberie'], ['Ouest Énergies Concept', 'ouest-energies-concept'], ['Permis d’Apprendre', 'permis-d-apprendre'],
   ['Rabouin Traiteur', 'rabouin'], ['SARL Barbet Pascal', 'pascal-barbet'], ['SAS Renaud', 'sarl-renaud'], ['Scael', 'scael'], ['Singer', 'singer'],
   ['SL Environnement', 'sl-environnement'], ['Sodem Manutention', 'sodem'], ['Tendance & Reflets', 'tendance-et-reflets'],
