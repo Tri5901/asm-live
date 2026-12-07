@@ -174,6 +174,9 @@ function onzeTitulaires(list){
 }
 
 function elapsedMs(m){ return (+m.acc||0) + (m.running ? Date.now() - (+m.started_at||0) : 0); }
+// « en direct » plus de 4 h après le coup d'envoi : le match est sûrement fini (vieille copie gardée par un téléphone resté
+// ouvert, ou chrono jamais arrêté) ; on n'affiche plus un chrono qui tourne sans fin (vu le 07/12 : « 2590:02 »)
+const directPerime = m => m.status === 'direct' && !!m.kickoff && Date.now() - new Date(m.kickoff).getTime() > 4 * 3600e3;
 function currentMinute(m){
   const mm = Math.floor(elapsedMs(m)/60000) + 1;
   const offset = m.period === 2 ? m.half : 0;
@@ -183,6 +186,7 @@ function currentMinute(m){
   return {label:`${offset+mm}'`, sort:offset+mm};
 }
 function clockText(m){
+  if (directPerime(m)) return '--:--';
   const tot = Math.max(0, Math.floor(elapsedMs(m)/1000)) + (m.period===2 ? m.half*60 : 0);
   return `${String(Math.floor(tot/60)).padStart(2,'0')}:${String(tot%60).padStart(2,'0')}`;
 }
@@ -190,6 +194,7 @@ function clockText(m){
 const isMiTemps = m => m.status==='direct' && m.period===2 && !m.running && !elapsedMs(m);
 function periodText(m){
   if (m.status==='termine') return 'Match terminé';
+  if (directPerime(m)) return 'Match sûrement terminé · mise à jour…';
   if (m.period===0) return 'Avant match';
   if (isMiTemps(m)) return 'Mi-temps';
   if (m.tab) return 'Tirs au but';
@@ -197,7 +202,7 @@ function periodText(m){
 }
 // en direct : couleur et mot selon le score du moment (vert on mène, rouge menés, gris égalité)
 const RES_DIRECT = { V: ['w', 'On mène'], D: ['l', 'Menés'], N: ['n', 'Égalité'] };
-const liveTexte = (m, res) => (isMiTemps(m) ? 'Mi-temps' : m.tab ? 'Tirs au but' : m.period ? currentMinute(m).label : 'Direct') + (res ? ' · ' + res : '');
+const liveTexte = (m, res) => (directPerime(m) ? 'Sûrement fini' : isMiTemps(m) ? 'Mi-temps' : m.tab ? 'Tirs au but' : m.period ? currentMinute(m).label : 'Direct') + (res ? ' · ' + res : '');
 // après la 96e minute (2 × mi-temps + 6) de la 2e période, n'importe quel compte peut arrêter le chrono
 const finPossible = m => m.status === 'direct' && m.period === 2 && !m.tab && elapsedMs(m) / 60000 + (m.half || 45) >= 2 * (m.half || 45) + 6;
 // ---------- Tirs au but (matchs de coupe à égalité après le temps réglementaire) ----------
@@ -721,7 +726,7 @@ function drawHome(matches, goalRows){
     if (m.status==='prevu') mid = m.reporte ? '<span class="mrep">Reporté</span>' : `<span class="mtime">${esc(hhmm(m.kickoff))}</span>`;
     else mid = `<span class="msc">${goals(evs,'H')}<i>–</i>${goals(evs,'A')}</span>${m.tab ? (b => `<small class="mtab">tab ${b.b.H}-${b.b.A}</small>`)(tabBilan(m.tab)) : ''}${liveActif(m) ? '<small class="mlive">🎥 vidéo en direct</small>' : ''}`;
     const rd = m.status === 'direct' ? RES_DIRECT[resultOf(m, evs)] : null;
-    if (m.status==='direct') badge = `<span class="badge live ${rd[0]}" data-res="${rd[1]}" data-live='${esc(JSON.stringify({status:m.status,period:m.period,half:m.half,running:m.running,started_at:m.started_at,acc:m.acc}))}'>${liveTexte(m, rd[1])}</span>`;
+    if (m.status==='direct') badge = `<span class="badge live ${rd[0]}" data-res="${rd[1]}" data-live='${esc(JSON.stringify({status:m.status,kickoff:m.kickoff,period:m.period,half:m.half,running:m.running,started_at:m.started_at,acc:m.acc}))}'>${liveTexte(m, rd[1])}</span>`;
     else if (m.status==='termine'){ const r = resultOf(m, evs); badge = `<span class="badge ${r==='V'?'w':r==='D'?'l':''}">${r==='V'?'Victoire':r==='D'?'Défaite':'Nul'}</span>`; }
     const side = t => `<div class="mside${c===t?' club':''}">${logoOf(m,t) ? logoImg(m,t,'mlg') : '<span class="mlg ph"></span>'}<span>${esc(teamName(m,t))}</span></div>`;
     const rf = m.status === 'termine' ? ' f' + ({ V: 'w', D: 'l', N: 'n' })[resultOf(m, evs)] : '';
@@ -931,7 +936,7 @@ function boardHTML(m, evs, staff){
   const c = clubSide(m), niv = niveaux(m);
   const tniv = t => niv && niv[t] ? `<span class="tniv">${esc(niv[t])}</span>` : '';
   return `<section class="board" aria-label="Tableau d'affichage">
-    <div class="bmeta"><span>${esc(teamLabel(m.equipe))} · ${esc(fmtDate(m.kickoff))}${m.competition ? ' · ' + esc(m.competition) : ''}</span>${m.status==='direct' ? (rd => `<span class="badge live ${rd[0]}">Direct · ${rd[1]}</span>`)(RES_DIRECT[resultOf(m, evs)]) : ''}</div>
+    <div class="bmeta"><span>${esc(teamLabel(m.equipe))} · ${esc(fmtDate(m.kickoff))}${m.competition ? ' · ' + esc(m.competition) : ''}</span>${m.status==='direct' ? (rd => `<span class="badge live ${rd[0]}">${directPerime(m) ? 'Sûrement fini' : 'Direct'} · ${rd[1]}</span>`)(RES_DIRECT[resultOf(m, evs)]) : ''}</div>
     <div class="teams">
       <div class="team">${logoImg(m,'H','blg')}<span class="tname${c==='H'?' club':''}">${esc(teamName(m,'H'))}</span>${tniv('H')}</div>
       <div class="score" aria-live="polite"><span id="scH">${goals(evs,'H')}</span><span class="sep">–</span><span id="scA">${goals(evs,'A')}</span></div>
@@ -1933,8 +1938,8 @@ async function matchView(id){
     if (!here() || luAffiche) return;
     if (!r.m){ view.innerHTML = '<div class="empty">Ce match n\'existe plus.</div>'; return; }
     m = r.m; evs = r.evs; draw();
-  }).catch(() => { const l = m._partiel && here() && view.querySelector('.loading'); if (l) l.textContent = 'Pas de réseau pour l’instant : les détails s’afficheront dès qu’il revient.'; });
-  const reload = debounce(async () => { const n = ++lu; try{ const r = await fetchMatch(id); if (r.m && n > luAffiche){ luAffiche = n; matchCache.set(id, r); if (!here()) return; m = r.m; evs = r.evs; draw(); loadDem(); } }catch(e){} }, 300);
+  }).catch(() => { const l = m._partiel && here() && view.querySelector('.loading'); if (l) l.textContent = 'Pas de réseau pour l’instant : les détails s’afficheront dès qu’il revient.'; if (here()) setTimeout(() => reload(), 8000); });
+  const reload = debounce(async () => { const n = ++lu; try{ const r = await fetchMatch(id); if (r.m && n > luAffiche){ luAffiche = n; matchCache.set(id, r); if (!here()) return; m = r.m; evs = r.evs; draw(); loadDem(); } }catch(e){ if (here() && document.visibilityState === 'visible') setTimeout(reload, 8000); } }, 300);
   const off = liveChannel('match', reload, [
     {event:'*', table:'matches', filter:`id=eq.${id}`},
     {event:'*', table:'events', filter:`match_id=eq.${id}`},
