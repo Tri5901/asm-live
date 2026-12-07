@@ -14,7 +14,7 @@ begin
   end if;
   for m in select x.id, x.equipe, x.home_name, x.away_name, x.kickoff, x.club_side, x.rosters, x.compo_cachee
              from matches x
-            where x.status = 'prevu' and x.kickoff > now() and x.kickoff <= now() + interval '1 hour'
+            where x.status = 'prevu' and not x.reporte and x.kickoff > now() and x.kickoff <= now() + interval '1 hour'
               and (x.compo_rappel_at is null or x.compo_rappel_at <= now() - interval '9 minutes') loop
     v_rosters := coalesce(case when m.compo_cachee then (select p.rosters from compos_privees p where p.match_id = m.id) end, m.rosters);
     if public.compo_complete(v_rosters, m.club_side, m.equipe) then continue; end if;   -- compo complète : pas de rappel

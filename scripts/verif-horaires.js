@@ -11,8 +11,10 @@
 //        (l'ancien format, juste le tableau du lieu, marche encore ; « - » si pas de fichier niveaux).
 //        Le type de terrain (surface) est relevé pour tous nos matchs des 3 semaines (domicile compris), revérifié dans les 2 derniers jours.
 // Format du JSON : { "1": [["DIM 07 FÉV 2027 - 15H00", "Régional 3 - Senior Journée 12", "516995", "MESANGER AS", "502138", "THOUARE US", "/competition/club/…/equipe/…", "/competition/club/…/equipe/…", "/competition/match/…"], ...], ... }
-//   (date, compétition, code club et nom du recevant, code club et nom du visiteur, pages FFF des deux équipes, page du match ;
-//    l'ancien format [date, "A - B", compétition] est encore accepté)
+//   (date, compétition, code club et nom du recevant, code club et nom du visiteur, pages FFF des deux équipes, page du match,
+//    puis en 10e l'état affiché à la place de l'heure, ex. « REPORTÉ » (vide sinon) ; l'ancien format [date, "A - B", compétition]
+//    et les lignes à 9 éléments sont encore acceptés : l'état « reporté » n'est alors pas touché)
+//   Match « REPORTÉ » sur la FFF : marqué reporté sur le site (rubrique « Reportés », plus de notifications) ; une nouvelle date l'enlève.
 // La clé secrète est lue dans C:\Users\Utilisateur\.asm-live\classements.key (jamais dans le dépôt).
 const fs = require('fs');
 const path = require('path');
@@ -93,7 +95,7 @@ async function ecarts(file, fichNiv, fichLieux) {
   });
   // équipes des poules de nos équipes (classements) : leur niveau est celui de notre équipe dans cette poule
   const cls = await (await fetch(URL_ + '/rest/v1/classements?select=equipe,lignes', { headers: H })).json();
-  const r = await fetch(URL_ + '/rest/v1/matches?select=id,equipe,competition,kickoff,status,club_side,home_name,away_name,opp_logo,opp_niveau,lieu,adresse,surface,fff_match&order=kickoff.desc', { headers: H });
+  const r = await fetch(URL_ + '/rest/v1/matches?select=id,equipe,competition,kickoff,status,reporte,club_side,home_name,away_name,opp_logo,opp_niveau,lieu,adresse,surface,fff_match&order=kickoff.desc', { headers: H });
   const tous = await r.json();
   const champDe = eq => ((tous.find(x => x.equipe === eq && / · J\d+$/.test(x.competition)) || {}).competition || '').replace(/ · J\d+$/, '').replace(/ · Phase \d+$/, '') || null;
   // nom des adversaires déjà connus sur le site, par code club FFF (sans le numéro d'équipe réserve)
@@ -127,10 +129,11 @@ async function ecarts(file, fichNiv, fichLieux) {
       return (/^(District|Régional|National) /.test(niv || '') ? niv : lab.replace(/ · Phase \d+$/, '')) + ' · Phase ' + (der.n + 1);
     };
     for (const row of list) {
-      let quand, comp, cDom, nDom, cExt, nExt, uDom, uExt, uMatch;
-      if (row.length >= 6) [quand, comp, cDom, nDom, cExt, nExt, uDom, uExt, uMatch] = row;
+      let quand, comp, cDom, nDom, cExt, nExt, uDom, uExt, uMatch, etat;
+      if (row.length >= 6) [quand, comp, cDom, nDom, cExt, nExt, uDom, uExt, uMatch, etat] = row;
       else { [quand, , comp] = row; [nDom, nExt] = String(row[1]).split(' - '); }
       if (/EXEMPT/i.test(nDom + ' ' + nExt)) continue;
+      const reporteFFF = row.length >= 10 ? /REPORT/i.test(String(etat || '')) : null;   // null : état pas relevé
       const m = String(quand).toUpperCase().match(/(\d{1,2})\s+([A-ZÉÛ]+)\.?\s+(\d{4})\s*-\s*(\d{1,2})H(\d{2})/);
       if (!m || !MOIS[m[2]]) continue;                                     // pas d'heure
       const fff = parisToUTC(+m[3], MOIS[m[2]], +m[1], +m[4], +m[5]);
@@ -162,8 +165,14 @@ async function ecarts(file, fichNiv, fichLieux) {
       // page du match sur la FFF (pour relever ensuite la compo adverse sur la feuille de match), même pour un match joué
       if (uMatch && site.fff_match !== pageMatch(uMatch)) out.push({ type: 'fff', id: site.id, fff_match: pageMatch(uMatch) });
       if (site.status !== 'prevu') continue;                               // match commencé ou terminé : on n'y touche pas
-      if (new Date(site.kickoff).getTime() !== fff.getTime())
+      const horaire = new Date(site.kickoff).getTime() !== fff.getTime();
+      if (horaire)
         out.push({ type: 'horaire', id: site.id, eq, comp: appComp, site: site.kickoff, kickoff: fff.toISOString(), equipes: site.home_name + ' – ' + site.away_name });
+      // une nouvelle date enlève « reporté » (trigger en base) : on compare avec l'état qu'aura le match après l'horaire
+      const reporteApres = horaire ? false : !!site.reporte;
+      if (reporteFFF !== null && reporteFFF !== reporteApres)
+        out.push({ type: 'reporte', id: site.id, eq, comp: appComp, reporte: reporteFFF, equipes: site.home_name + ' – ' + site.away_name });
+      const reporte = reporteFFF !== null ? reporteFFF : reporteApres;
       if (coupe && !site.opp_niveau) {
         const n = nivAdv();
         if (n) out.push({ type: 'niveau', id: site.id, eq, comp: appComp, opp_niveau: n, equipes: site.home_name + ' – ' + site.away_name });
@@ -175,7 +184,7 @@ async function ecarts(file, fichNiv, fichLieux) {
       // revérifié dans les 2 derniers jours (repli sur synthétique)
       const besoinLieu = !domNous && (!site.adresse || dans < 4 * 86400000);
       const besoinSurface = (!site.surface && dans < 21 * 86400000) || dans < 2 * 86400000;
-      if (uMatch && dans < 21 * 86400000 && (besoinLieu || besoinSurface)) {
+      if (uMatch && !reporte && dans < 21 * 86400000 && (besoinLieu || besoinSurface)) {
         const l = lieux[pageMatch(uMatch)];
         if (!l) out.push({ type: 'chercher_lieu', url: 'https://epreuves.fff.fr' + pageMatch(uMatch) });
         else {
@@ -203,6 +212,7 @@ async function comparer(file, corriger, fichNiv, fichLieux) {
     : x.type === 'ajout' ? `NOUVEAU équipe ${x.eq} ${x.comp} ${x.home_name} – ${x.away_name} (${fmt(x.kickoff)})${x.opp_niveau ? ', adversaire en ' + x.opp_niveau : ''}`
     : x.type === 'niveau' ? `NIVEAU équipe ${x.eq} ${x.comp} ${x.equipes} : adversaire en ${x.opp_niveau}`
     : x.type === 'lieu' ? `LIEU équipe ${x.eq} ${x.comp} ${x.equipes} : ${x.lieu}, ${x.adresse}`
+    : x.type === 'reporte' ? `${x.reporte ? 'REPORTÉ' : 'PLUS REPORTÉ'} équipe ${x.eq} ${x.comp} ${x.equipes}${x.reporte ? ' : nouvelle date pas encore fixée' : ''}`
     : x.type === 'surface' ? `SURFACE équipe ${x.eq} ${x.comp} ${x.equipes} : ${x.surface}`
     : `LOGO équipe ${x.eq} ${x.comp} ${x.equipes} : logo de l’adversaire ajouté`));
   chercher.forEach(u => console.log('A_CHERCHER ' + u));
@@ -216,6 +226,7 @@ async function comparer(file, corriger, fichNiv, fichLieux) {
       : x.type === 'horaire' ? { type: 'horaire', id: x.id, kickoff: x.kickoff }
       : x.type === 'niveau' ? { type: 'niveau', id: x.id, opp_niveau: x.opp_niveau }
       : x.type === 'lieu' ? { type: 'lieu', id: x.id, lieu: x.lieu, adresse: x.adresse }
+      : x.type === 'reporte' ? { type: 'reporte', id: x.id, reporte: x.reporte }
       : x.type === 'surface' ? { type: 'surface', id: x.id, surface: x.surface }
       : x.type === 'fff' ? { type: 'fff', id: x.id, fff_match: x.fff_match } : { type: 'logo', id: x.id, opp_logo: x.opp_logo });
     const r = await fetch(URL_ + '/rest/v1/rpc/maj_matchs', { method: 'POST', headers: H, body: JSON.stringify({ p_secret: secret, p_data }) });

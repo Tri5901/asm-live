@@ -629,7 +629,7 @@ async function homeView(){
   if (cache) drawHome(cache.matches, cache.goals); else view.innerHTML = '<div class="loading">Chargement…</div>';
   const load = async () => {
     const [{ data: matches, error }, { data: g }] = await Promise.all([
-      sb.from('matches').select('id,kickoff,competition,equipe,opp_logo,delegue_id,delegue_nom,club_side,home_name,away_name,half,period,running,started_at,acc,status,tab,live_par,live_at').order('kickoff', {ascending:false}).limit(1000),
+      sb.from('matches').select('id,kickoff,competition,equipe,opp_logo,delegue_id,delegue_nom,club_side,home_name,away_name,half,period,running,started_at,acc,status,reporte,tab,live_par,live_at').order('kickoff', {ascending:false}).limit(1000),
       toutLire(() => sb.from('events').select('match_id,t').eq('k','goal'))
     ]);
     if (error) { if (!cache && ici()) throw error; return; }
@@ -718,7 +718,7 @@ function drawHome(matches, goalRows){
     const me = isMine(m);
     const c = clubSide(m);
     let badge = '', mid;
-    if (m.status==='prevu') mid = `<span class="mtime">${esc(hhmm(m.kickoff))}</span>`;
+    if (m.status==='prevu') mid = m.reporte ? '<span class="mrep">Reporté</span>' : `<span class="mtime">${esc(hhmm(m.kickoff))}</span>`;
     else mid = `<span class="msc">${goals(evs,'H')}<i>–</i>${goals(evs,'A')}</span>${m.tab ? (b => `<small class="mtab">tab ${b.b.H}-${b.b.A}</small>`)(tabBilan(m.tab)) : ''}${liveActif(m) ? '<small class="mlive">🎥 vidéo en direct</small>' : ''}`;
     const rd = m.status === 'direct' ? RES_DIRECT[resultOf(m, evs)] : null;
     if (m.status==='direct') badge = `<span class="badge live ${rd[0]}" data-res="${rd[1]}" data-live='${esc(JSON.stringify({status:m.status,period:m.period,half:m.half,running:m.running,started_at:m.started_at,acc:m.acc}))}'>${liveTexte(m, rd[1])}</span>`;
@@ -728,7 +728,7 @@ function drawHome(matches, goalRows){
     return `<a class="mcard${m.status==='direct' ? ' live ' + rd[0] : ''}${rf}${me ? ' mine' : ''}${jourRose(m) ? ' orose' : ''}" href="#/match/${esc(m.id)}">
       <div class="mtop"><span class="tchip" title="${esc(teamLabel(m.equipe))}">${teamLetter(m.equipe)}</span><span class="mcomp">${CATS.length > 1 ? esc(catOf(m.equipe)) + (m.competition ? " · " : "") : ""}${esc(m.competition || (CATS.length > 1 ? "" : teamLabel(m.equipe)))}</span>${jourRose(m) ? RUBAN_ROSE : matchOctobre(m) ? PIN_ROSE : ''}${canManage(m) && !me ? `<span class="gerer" role="link" tabindex="0" data-href="#/gerer/${esc(m.id)}" aria-label="Gérer ce match">✎ Gérer</span>` : ''}${badge}</div>
       <div class="mrow">${side('H')}<div class="mmid">${mid}</div>${side('A')}</div>
-      ${m.status === 'termine' ? '' /* match fini : plus de responsable score sur l'accueil (il reste sur la page du match) */
+      ${m.status === 'termine' || m.reporte ? '' /* match fini : plus de responsable score sur l'accueil (il reste sur la page du match) */
         : me ? `<div class="mdeleg" role="link" tabindex="0" data-href="#/gerer/${esc(m.id)}"><span><b>Tu es responsable score de ce match</b><small>C’est toi qui saisis le score et les remplacements.</small></span><span class="mdgo">Gérer ›</span></div>`
         : m.delegue_nom ? `<div class="mdel">Responsable score : ${esc(m.delegue_nom)}</div>`
         : demAtt.some(d => d.match_id === m.id) ? `<div class="mdem">🙋 Demande de ${esc(demAtt.filter(d => d.match_id === m.id).map(d => d.nom).join(', '))} à valider</div>` : ''}</a>`;
@@ -741,7 +741,9 @@ function drawHome(matches, goalRows){
   const byTeam = (a,b) => teamRank(b.equipe) - teamRank(a.equipe);
   const asc = (a,b) => a.kickoff.localeCompare(b.kickoff) || byTeam(a,b), desc = (a,b) => b.kickoff.localeCompare(a.kickoff) || byTeam(a,b);
   const live = matches.filter(m=>m.status==='direct').sort(asc);
-  const next = matches.filter(m=>m.status==='prevu').sort(asc);
+  const next = matches.filter(m=>m.status==='prevu' && !m.reporte).sort(asc);
+  // reportés par le district, nouvelle date pas encore connue : à part, sous « À venir » (avec la date prévue au départ)
+  const reportes = matches.filter(m=>m.status==='prevu' && m.reporte).sort(asc);
   // derniers matchs terminés : restent en haut (sous le direct). Ceux du week-end (vendredi → lundi) jusqu'au mardi 6 h,
   // les autres jusqu'au lendemain 6 h.
   const resteEnHaut = m => {
@@ -769,6 +771,7 @@ function drawHome(matches, goalRows){
   const NEXT_MAX = 6;
   if (next.length) html += `<div class="sec">À venir</div>` + byDay(showAllNext ? next : next.filter((m, i) => i < NEXT_MAX || isMine(m)))
     + (next.length > NEXT_MAX && !showAllNext ? `<button class="fbtn" id="moreNext" style="width:100%">Voir les ${next.length} matchs à venir</button>` : '');
+  if (reportes.length) html += `<div class="sec">Reportés · nouvelle date à venir</div>` + reportes.map(m => `<div class="day">Prévu le ${esc(new Date(m.kickoff).toLocaleDateString('fr-FR', {weekday:'long', day:'numeric', month:'long'}))}</div>` + card(m)).join('');
   if (done.length) html += `<div class="sec">Résultats</div>` + byDay(done);
   if (!matches.length) html += `<div class="empty" style="margin-top:12px">Aucun match ${homeF.team ? 'des ' + esc(teamLabel(homeF.team)) + ' ' : homeF.cat ? 'en ' + esc(homeF.cat) + ' ' : ''}pour l'instant.${isStaff() ? '' : ' Reviens le jour du match pour le suivre en direct.'}</div>`;
   html += partPiedHTML();
@@ -861,7 +864,9 @@ const METEO = { 0: ['☀️', 'Ensoleillé'], 1: ['🌤️', 'Plutôt ensoleill�
 // nombre de jours (calendrier, heure de Paris) entre aujourd'hui et le jour du match
 const joursAvant = m => { const j = d => new Date(new Date(d).toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' })).getTime(); return Math.round((j(m.kickoff) - j(Date.now())) / 864e5); };
 // prévision affichée à partir de 7 jours avant (le dimanche pour le dimanche suivant), puis pendant le match
-const meteoUtile = m => !m._partiel && (m.status === 'direct' || (m.status === 'prevu' && joursAvant(m) >= 0 && joursAvant(m) <= 7));
+// match reporté par le district (matches.reporte, vérif FFF ou Gérer › Modifier les infos) : bandeau en haut de la page du match
+const reporteHTML = m => m.status === 'prevu' && m.reporte ? '<div class="reportbar"><b>⏸️ Match reporté</b><small>Nouvelle date pas encore fixée : il reviendra dans « À venir » dès qu’elle sera connue.</small></div>' : '';
+const meteoUtile = m => !m._partiel && (m.status === 'direct' || (m.status === 'prevu' && !m.reporte && joursAvant(m) >= 0 && joursAvant(m) <= 7));
 async function meteoPosition(m){
   const ext = clubSide(m) === 'A' && m.adresse;
   const q = ext ? m.adresse : 'Mésanger 44522';
@@ -941,7 +946,7 @@ function boardHTML(m, evs, staff){
 }
 // heure de rendez-vous au stade (feuille des convocations) : pour les personnes connectées, jusqu'au coup d'envoi
 function rdvHTML(m){
-  if (!myId() || !m.rdv || m.status !== 'prevu' || Date.now() >= new Date(m.kickoff).getTime()) return '';
+  if (!myId() || !m.rdv || m.status !== 'prevu' || m.reporte || Date.now() >= new Date(m.kickoff).getTime()) return '';
   const h = new Date(m.rdv).toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).replace(':', 'h');
   return `<div class="rdv" id="rdvBox">🕐 RDV au stade à <b>${esc(h)}</b></div>`;
 }
@@ -1572,7 +1577,7 @@ async function partagerResume(m, evs){
 async function convocRemplir(k, box){
   if (!box) return;
   const fin = new Date(Date.now() + 8 * 864e5).toISOString();
-  const { data } = await sb.from('matches').select('id,kickoff,equipe,club_side,home_name,away_name,rosters,rdv,status').eq('status', 'prevu').lte('kickoff', fin).order('kickoff');
+  const { data } = await sb.from('matches').select('id,kickoff,equipe,club_side,home_name,away_name,rosters,rdv,status').eq('status', 'prevu').eq('reporte', false).lte('kickoff', fin).order('kickoff');
   const mes = (data || []).filter(m => rosterOf(m, clubSide(m)).some(p => p.name && playerKey(p.name) === k));
   if (!box.isConnected) return;
   box.innerHTML = mes.map(m => {
@@ -1849,7 +1854,7 @@ async function matchView(id){
     // match terminé : l'homme du match prend la place du responsable score, qui passe tout en bas
     const fini = m.status === 'termine';
     const delegHTML = isStaff() || m.delegue_nom ? `<div class="field deleg"><span>Responsable score</span>${delegPickHTML('delSel', m.delegue_id, m.delegue_nom, !isTeamManager(m.equipe))}${canManage(m) && !isTeamManager(m.equipe) ? '<small>Seul le responsable de l’équipe (ou un admin) peut changer le responsable score.</small>' : isStaff() && !canManage(m) ? '<small>Seuls le responsable de l’équipe, le responsable score ou un admin peuvent modifier ce match.</small>' : ''}</div>` : '';
-    view.innerHTML = `<a class="back" href="#/">← Tous les matchs</a>` + boardHTML(m, evs, false) + niveauHTML(m) + lieuHTML(m)
+    view.innerHTML = `<a class="back" href="#/">← Tous les matchs</a>` + boardHTML(m, evs, false) + reporteHTML(m) + niveauHTML(m) + lieuHTML(m)
       + `<div id="arbBox">${arbitresHTML(m, arbAcc)}</div>`
       + (meteoUtile(m) ? `<div id="meteoBox">${meteoCache}</div>` : '')
       + `<div class="mactions"><button class="pill" id="btnBell">🔔 ${exceptionnelle(m.equipe) ? 'Notifications des buts' : 'Buts des ' + esc(teamLabel(m.equipe))}</button><button class="pill" id="btnShareLive">↗ Partager</button>${m.status==='termine' && !m._partiel ? '<button class="pill" id="btnResume">📸 Résumé</button>' : ''}</div>`
@@ -2754,14 +2759,18 @@ async function consoleView(id, openCompo){
     openSheet(`<h3 id="shTitle">Infos du match</h3><p>Adversaire, date et compétition.</p>
       <label class="field"><span>Adversaire</span><input id="inOpp" value="${esc(opp)}"></label>
       <label class="field"><span>Date et heure</span><input id="inDate" type="datetime-local" value="${local}"></label>
+      ${S.status === 'prevu' ? `<label class="cgucase"><input type="checkbox" id="inRep"${S.reporte ? ' checked' : ''}><span>Match reporté : nouvelle date pas encore connue</span></label>` : ''}
       <label class="field"><span>Compétition</span><input id="inComp" value="${esc(S.competition||'')}"></label>
       <div class="foot" style="margin-top:4px"><button class="fbtn primary" id="inOk">Enregistrer</button><button class="fbtn" id="inNo">Annuler</button></div>`);
+    // nouvelle date saisie : le match n'est plus reporté (la base fait pareil)
+    if ($('inRep')) $('inDate').oninput = () => { $('inRep').checked = false; };
     $('inOk').onclick = () => {
       const o = $('inOpp').value.trim() || opp;
       const f = {competition: $('inComp').value.trim()};
       if ($('inDate').value) f.kickoff = new Date($('inDate').value).toISOString();
+      const rep = !!($('inRep') && $('inRep').checked); if (rep !== !!S.reporte) f.reporte = rep;
       if (c==='H') f.away_name = o; else f.home_name = o;
-      patch(f); closeSheet(); route(); toast('Infos enregistrées');
+      patch(f); closeSheet(); route(); toast(f.reporte === true ? 'Match noté reporté' : f.reporte === false ? 'Match remis dans « À venir »' : 'Infos enregistrées');
     };
     $('inNo').onclick = closeSheet;
   };
